@@ -6,12 +6,16 @@ Analítica 3 | ODS 3 · ODS 10 · ODS 11
 import streamlit as st
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
 import joblib
 import os
 import gdown
 import re
+import tempfile
 import warnings
+
+os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
+
+import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import LabelEncoder, StandardScaler, OneHotEncoder
 from sklearn.compose import ColumnTransformer
@@ -81,7 +85,8 @@ plt.rcParams.update({
 
 # ── Constantes ──
 DATA_PATH  = os.path.join(os.path.dirname(__file__), "Base_de_Datos_PA.xlsx")
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "model_pipe.pkl")
+LOCAL_MODEL_PATH = os.path.join(os.path.dirname(__file__), "model_pipe.pkl")
+MODEL_PATH = os.path.join(tempfile.gettempdir(), "model_pipe.pkl")
 LE_PATH    = os.path.join(os.path.dirname(__file__), "label_encoder.pkl")
 MODEL_FILE_ID = "1MU1KGeaLLP2mqjrhW_51RZka-RHNBaT_"
 MODEL_URL = f"https://drive.google.com/uc?id={MODEL_FILE_ID}"
@@ -163,8 +168,13 @@ def dark_fig(w=7, h=4.2):
     return fig, ax
 
 def download_model_if_needed():
+    if os.path.exists(LOCAL_MODEL_PATH):
+        return LOCAL_MODEL_PATH
     if not os.path.exists(MODEL_PATH):
-        gdown.download(MODEL_URL, MODEL_PATH, quiet=False)
+        downloaded_path = gdown.download(MODEL_URL, MODEL_PATH, quiet=False, fuzzy=True)
+        if downloaded_path is None or not os.path.exists(MODEL_PATH):
+            raise RuntimeError("No se pudo descargar model_pipe.pkl desde Google Drive.")
+    return MODEL_PATH
 
 def load_label_encoder():
     if os.path.exists(LE_PATH):
@@ -175,9 +185,9 @@ def load_label_encoder():
 
 @st.cache_resource(show_spinner="⚙️ Cargando modelo de IA…")
 def load_model():
-    download_model_if_needed()
-    if os.path.exists(MODEL_PATH):
-        return joblib.load(MODEL_PATH), load_label_encoder()
+    model_path = download_model_if_needed()
+    if os.path.exists(model_path):
+        return joblib.load(model_path), load_label_encoder()
     df = pd.read_excel(DATA_PATH)
     df = df[(df["AÑO"]>=2022)&(df["AÑO"]<=2024)].copy()
     df["Curso de vida"] = df["Curso de vida"].astype(str).apply(normalize_curso_vida)
@@ -398,7 +408,13 @@ elif seccion == "🔮 Predicción de Servicio":
     st.markdown('<div class="sec-header">🔮 Predictor de Servicio con IA</div>',unsafe_allow_html=True)
     st.markdown("Ingresa los datos del **paciente migrante** y el sistema predecirá automáticamente el **tipo de servicio de salud** requerido, apoyando la planificación y asignación eficiente de recursos.")
 
-    pipe,le=load_model()
+    try:
+        pipe,le=load_model()
+    except Exception as e:
+        st.error("No se pudo cargar el modelo de predicción.")
+        st.info("Verifica que el archivo de Google Drive esté compartido como 'Cualquier persona con el enlace puede ver' y que el ID del archivo sea correcto.")
+        st.exception(e)
+        st.stop()
 
     with st.form("pred_form"):
         st.markdown("#### 👤 Datos del Paciente y Contexto de Atención")
